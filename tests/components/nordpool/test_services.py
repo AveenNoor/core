@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import probatio
 from pynordpool import (
     API,
     NordPoolAuthenticationError,
@@ -738,3 +739,149 @@ async def test_naive_window_uses_ha_time_zone(
     )
 
     assert naive == aware
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_entry_without_selected_area_price(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """An entry with no price for the selected area is treated as a gap."""
+    entries = _entries(UTC_17, 60, [3000, 1000, 1000, 4000])
+    entries[1].entry = {"SE4": 1000}
+
+    response, _ = await _call_cheapest(hass, load_int, [entries], duration_minutes=120)
+    assert response["start"] == "2025-10-01T19:00:00+00:00"
+    assert response["average_price"] == pytest.approx(2.5)
+
+    other_area = _entries(UTC_17, 60, [1000, 1000])
+    for item in other_area:
+        item.entry = {"SE4": item.entry["SE3"]}
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(hass, load_int, [other_area], duration_minutes=60)
+    assert err.value.translation_key == "no_cheapest_period"
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_daylight_saving_spring_forward(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Elapsed time is used across the skipped local hour."""
+    entries = _entries(
+        datetime(2026, 3, 28, 23, tzinfo=UTC),
+        60,
+        [5000, 5000, 1000, 1000, 5000],
+    )
+
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2026-03-29T00:00:00+01:00",
+            ATTR_WINDOW_END: "2026-03-29T06:00:00+02:00",
+        },
+    )
+
+    assert response["start"] == "2026-03-29T01:00:00+00:00"
+    assert response["end"] == "2026-03-29T03:00:00+00:00"
+    assert response["average_price"] == pytest.approx(1.0)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_get_cheapest_period_recovers_after_failure(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A failed call does not break the next successful call."""
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(hass, load_int, [TimeoutError])
+    assert err.value.translation_key == "connection_error"
+
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [_entries(UTC_17, 60, [3000, 1000, 1000, 4000])],
+        duration_minutes=120,
+    )
+    assert response["start"] == "2025-10-01T18:00:00+00:00"
+    assert response["average_price"] == pytest.approx(1.0)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_failed_action_keeps_sensor_availability(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A failed cheapest period call leaves the sensors as they were."""
+    before = {s.entity_id: s.state for s in hass.states.async_all("sensor")}
+    assert before
+
+    with pytest.raises(ServiceValidationError):
+        await _call_cheapest(hass, load_int, [NordPoolError])
+
+    after = {s.entity_id: s.state for s in hass.states.async_all("sensor")}
+    assert after == before
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_zero_duration_is_rejected(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A zero duration passes the schema and is rejected by the calculator."""
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(
+            hass,
+            load_int,
+            [_entries(UTC_17, 60, [3000, 1000, 1000, 4000])],
+            duration_minutes=0,
+        )
+    assert err.value.translation_key == "no_cheapest_period"
+
+
+@pytest.mark.parametrize("duration", [-15, "abc"])
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_invalid_duration_rejected_by_schema(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+    duration: int | str,
+) -> None:
+    """A negative or non numeric duration is rejected before any API call."""
+    with pytest.raises(probatio.Invalid):
+        await _call_cheapest(hass, load_int, [], duration_minutes=duration)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_missing_second_day_leaves_gap(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Missing prices for the second day are never invented."""
+    day1 = _entries(datetime(2025, 10, 1, 20, tzinfo=UTC), 60, [5000, 1000])
+    window = {
+        ATTR_WINDOW_START: "2025-10-01T22:00:00+02:00",
+        ATTR_WINDOW_END: "2025-10-02T02:00:00+02:00",
+    }
+
+    with pytest.raises(ServiceValidationError) as err:
+        await _call_cheapest(
+            hass,
+            load_int,
+            [day1, NordPoolEmptyResponseError],
+            duration_minutes=180,
+            **window,
+        )
+    assert err.value.translation_key == "no_cheapest_period"
+
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [day1, NordPoolEmptyResponseError],
+        duration_minutes=60,
+        **window,
+    )
+    assert response["start"] == "2025-10-01T21:00:00+00:00"
+    assert response["average_price"] == pytest.approx(1.0)
