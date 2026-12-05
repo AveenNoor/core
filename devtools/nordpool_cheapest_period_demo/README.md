@@ -1,67 +1,49 @@
-# Electricity Price Planner demo
+# Nord Pool electricity price planner
 
-A local dashboard using the existing Nord Pool M4 calculator. Sample prices only:
-no live API calls, consumption data, bill calculation, or savings estimates.
-No additional packages are needed to run the demo.
-
-From the repository root, with the repository virtual environment activated:
+Run from the repository root and open <http://127.0.0.1:8765>:
 
 ```sh
 python3 devtools/nordpool_cheapest_period_demo/server.py
 ```
 
-Open <http://127.0.0.1:8765>. Use `--port 8766` to choose another port.
-The server always binds to `127.0.0.1`. Stop it with Ctrl+C.
+This opens the final planner using the recorded SE3 delivery prices for
+5 December 2026. Recorded mode uses the repository's cheapest-period calculator.
+It requires no Home Assistant instance or additional Python packages.
 
-- The initial **Simple evening** sample automatically calculates a two-hour run:
-  **18:00–20:00 UTC at 1 SEK/kWh**, on January 1, 2026.
-- Select 1, 2, or 3 hours to recalculate immediately. Custom minutes recalculate
-  when the field changes; **Find best time** also submits the selected duration.
-- **Sample scenario** loads backend-provided evening, full-day, quarter-hour
-  (including negative prices), and missing-price examples.
-- The graph shows actual elapsed interval widths. Green bars and the pale green
-  background identify the Python result. Hover, tap, or focus a bar for its exact
-  timestamps, UTC offsets, and price. Missing intervals remain gaps.
-- **View** zooms the graph only. Morning (06–12), afternoon (12–18), and evening
-  (18–24) are offered where the data supports them on a single displayed date.
-  Recommendations always use the allowed search period shown below the cards.
-  A recommendation outside the current view remains visible in the card.
-- Times initially use **UTC** to preserve the predefined example. Choose
-  **Europe/Stockholm** or the browser's local timezone in **Display timezone**.
-  Formatting uses the selected IANA timezone, including daylight saving offsets;
-  changing it never alters the timestamps sent to the calculator. The editor
-  always uses explicit ISO timestamps with `Z` or UTC offsets.
-- **Developer/Test data** is collapsed initially. Edit the JSON to add/remove
-  intervals, change prices, or set an explicit allowed search period, then apply.
-  Duration is controlled by the main form. Unapplied edits do not change the graph.
-  Loading a scenario replaces the editor's contents.
-- Try 90 minutes with the hourly sample for a friendly exact-duration error.
-  Try 3 hours with missing prices to check continuity. Invalid or pending requests
-  clear the previous recommendation and chart highlight; older responses are ignored.
+## Live Home Assistant prices
 
-`GET /api/scenarios` supplies sample intervals and search boundaries from
-`server.py`. `POST /api/calculate` constructs existing `PriceInterval` records
-and calls the real repository function directly:
-`find_cheapest_period(intervals, window_start, window_end, duration)`.
-The adapter loads `homeassistant/components/nordpool/cheapest_period.py` with
-Python's import machinery to avoid integration startup dependencies. JavaScript
-only formats data, plots prices, and sends requests; it does not find cheapest
-periods. Restart the server after changing Python code.
+Use a running checkout that provides `nordpool.get_cheapest_period` with window
+support and has a loaded Nord Pool integration. For the isolated GA4 instance,
+create a long-lived access token in your Home Assistant profile under **Security**,
+then start the server in live mode:
 
-M4 uses complete, non-overlapping intervals and an exact continuous duration.
-It never splits an interval or crosses a gap. Averages are duration weighted;
-ties favor the earliest start. Prices are treated as SEK/kWh without conversion.
-Production Nord Pool files are not part of this dashboard redesign.
+```sh
+python3 devtools/nordpool_cheapest_period_demo/server.py --live --port 8766 --ha-port 8124
+```
 
-Run demo HTTP adapter checks:
+Paste the token into the hidden terminal prompt. For automation, the server can
+also read it from the `NORDPOOL_HA_TOKEN` environment variable. The token stays
+in the server process and is never sent to the browser. Revoke a temporary
+token in Home Assistant when you no longer need it. Open <http://127.0.0.1:8766>.
+Both server ports bind only to loopback. On the GA4 Windows laptop, substitute
+`py -V:Astral/CPython3.14.7 -B` for `python3` if needed.
+
+Live mode calls `nordpool.get_prices_for_date` for the chart and converts
+SEK/MWh to SEK/kWh. It displays the start, finish, and average price from
+`nordpool.get_cheapest_period` directly. Live failures appear in the planner;
+recorded prices are only used when starting in recorded mode.
+
+The chart starts in Full day view, with no appliance selected and a 15-minute
+run time. Selecting an appliance fills in its preset duration. The duration
+remains editable. To restrict the recommendation, expand **Search preferences**,
+enable the time window, and submit. The date and window are interpreted in
+Swedish time. The chart uses the actual interval timestamps and labels the
+recommended run separately from the price of an individual bar. Use the arrow
+keys when focused on a bar to explore adjacent intervals.
+
+## Checks
 
 ```sh
 python3 -m unittest discover -s devtools/nordpool_cheapest_period_demo -p 'test_*.py'
-```
-
-Run existing M4 tests and repository checks:
-
-```sh
 uv run --no-sync pytest -q tests/components/nordpool/test_cheapest_period.py
-uv run --no-sync prek run --all-files
 ```
