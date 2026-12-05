@@ -5,10 +5,12 @@ from http import HTTPStatus
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
+from math import isclose
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
+from planner import RECORDED_DATE, Planner
 import server
 
 
@@ -174,6 +176,82 @@ class DemoTests(unittest.TestCase):
         assert response.status == HTTPStatus.BAD_REQUEST
         assert json.loads(response.read())["error"] == "Invalid JSON request"
         connection.close()
+
+    def test_planner_recorded_http(self) -> None:
+        """Serve the recorded SE3 fixture and the default full-day result."""
+        connection = HTTPConnection(*self.httpd.server_address)
+        try:
+            connection.request("GET", f"/api/planner/prices?date={RECORDED_DATE}")
+            response = connection.getresponse()
+            assert response.status == HTTPStatus.OK
+            intervals = json.loads(response.read())
+            assert len(intervals) == 96
+            assert isclose(intervals[0]["price"], 1.7351)
+            connection.request(
+                "POST",
+                "/api/planner/recommendation",
+                json.dumps(
+                    {"date": RECORDED_DATE.isoformat(), "duration_minutes": 120}
+                ),
+                {"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            assert response.status == HTTPStatus.OK
+            result = json.loads(response.read())
+            assert result["unit"] == "SEK/kWh"
+            assert result["duration_minutes"] == 120
+        finally:
+            connection.close()
+
+    def test_planner_live_uses_actions(self) -> None:
+        """Convert chart units and pass the live recommendation through."""
+        planner = Planner(server.calculate, token="test-token")
+        recommendation = {
+            "start": "2026-12-05T05:00:00+00:00",
+            "end": "2026-12-05T07:00:00+00:00",
+            "average_price": 1.5,
+            "area": "SE3",
+            "unit": "SEK/kWh",
+        }
+        entries = [{"entry_id": "test-entry", "state": "loaded"}]
+        with patch.object(
+            planner,
+            "request",
+            side_effect=[
+                entries,
+                {"service_response": {"SE3": [{"price": 1735.1}]}},
+                entries,
+                {"service_response": recommendation},
+                entries,
+                {"service_response": recommendation},
+            ],
+        ) as request:
+            assert isclose(planner.prices(RECORDED_DATE)[0]["price"], 1.7351)
+            payload = {"date": RECORDED_DATE.isoformat(), "duration_minutes": 120}
+            assert planner.recommendation(payload) == recommendation
+            window = {
+                "window_start": recommendation["start"],
+                "window_end": recommendation["end"],
+            }
+            assert planner.recommendation({**payload, **window}) == recommendation
+        prices_call, full_day_call, restricted_call = (
+            request.call_args_list[index].args for index in (1, 3, 5)
+        )
+        assert (
+            prices_call[0]
+            == "/api/services/nordpool/get_prices_for_date?return_response"
+        )
+        assert (
+            full_day_call[0]
+            == "/api/services/nordpool/get_cheapest_period?return_response"
+        )
+        assert full_day_call[1] == {
+            **payload,
+            "config_entry": "test-entry",
+            "areas": ["SE3"],
+            "currency": "SEK",
+        }
+        assert restricted_call[1] == {**full_day_call[1], **window}
 
 
 if __name__ == "__main__":
