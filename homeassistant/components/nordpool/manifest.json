@@ -1,6 +1,7 @@
 {
   "domain": "nordpool",
   "name": "Nord Pool",
+  "after_dependencies": ["frontend", "http", "panel_custom"],
   "codeowners": ["@gjohansson-ST"],
   "config_flow": true,
   "documentation": "https://www.home-assistant.io/integrations/nordpool",

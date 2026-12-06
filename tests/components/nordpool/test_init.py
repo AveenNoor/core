@@ -13,17 +13,41 @@ from pynordpool import (
 )
 import pytest
 
+from homeassistant.components.frontend import DATA_PANELS
 from homeassistant.components.nordpool.const import CONF_AREAS, DOMAIN
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.const import CONF_CURRENCY
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.setup import async_setup_component
 
 from . import ENTRY_CONFIG
 
 from tests.common import MockConfigEntry, async_load_fixture
 from tests.test_util.aiohttp import AiohttpClientMocker
+from tests.typing import ClientSessionGenerator
+
+
+async def test_planner_panel(
+    hass: HomeAssistant, hass_client: ClientSessionGenerator
+) -> None:
+    """Expose the Nord Pool planner after the frontend becomes available."""
+    assert await async_setup_component(hass, DOMAIN, {})
+    assert "nordpool-planner" not in hass.data.get(DATA_PANELS, {})
+
+    assert await async_setup_component(hass, "frontend", {})
+    await hass.async_block_till_done()
+
+    panel = hass.data[DATA_PANELS]["nordpool-planner"]
+    assert panel.sidebar_title == "Electricity price planner"
+    assert panel.config is not None
+    assert panel.config["_panel_custom"]["embed_iframe"] is False
+    module_url = panel.config["_panel_custom"]["module_url"]
+    client = await hass_client()
+    response = await client.get(module_url)
+    assert response.status == 200
+    assert "get_cheapest_period" in await response.text()
 
 
 @pytest.mark.freeze_time("2025-10-01T10:00:00+00:00")
