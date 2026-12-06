@@ -1,19 +1,22 @@
-"""Serve a local-only visual harness for the existing Nord Pool M4 calculator."""
+"""Serve the local Nord Pool planner and its action adapter."""
 
 import argparse
 from contextlib import suppress
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
 from pathlib import Path
 import sys
+from urllib.parse import parse_qs, urlsplit
+
+from planner import RECORDED_DATE, Planner, PlannerError
 
 DIRECTORY = Path(__file__).resolve().parent
-CALCULATOR_PATH = (
-    DIRECTORY.parents[1] / "homeassistant/components/nordpool/cheapest_period.py"
-)
+NORDPOOL_DIRECTORY = DIRECTORY.parents[1] / "homeassistant/components/nordpool"
+CALCULATOR_PATH = NORDPOOL_DIRECTORY / "cheapest_period.py"
+PLANNER_ASSETS = NORDPOOL_DIRECTORY / "planner_assets"
 # Load the standalone calculator without starting the integration's package imports.
 SPEC = importlib.util.spec_from_file_location(
     "nordpool_m4_demo_calculator", CALCULATOR_PATH
@@ -24,9 +27,10 @@ sys.modules[SPEC.name] = CALCULATOR
 SPEC.loader.exec_module(CALCULATOR)
 
 ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/": (PLANNER_ASSETS / "index.html", "text/html; charset=utf-8"),
+    "/app.js": (PLANNER_ASSETS / "app.js", "text/javascript; charset=utf-8"),
+    "/style.css": (PLANNER_ASSETS / "style.css", "text/css; charset=utf-8"),
+    "/demo.js": (DIRECTORY / "demo.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -120,7 +124,21 @@ def calculate(payload: dict) -> dict:
 
 
 class DemoHandler(BaseHTTPRequestHandler):
-    """Serve only explicit demo assets and the calculation endpoint."""
+    """Serve only explicit assets and local API routes."""
+
+    planner = Planner(calculate)
+
+    def local_request(self) -> bool:
+        """Allow local requests to the demo endpoints."""
+        port = self.server.server_address[1]
+        host = self.headers.get("Host")
+        origin = self.headers.get("Origin")
+        if host in (f"127.0.0.1:{port}", f"localhost:{port}") and (
+            origin is None or origin == f"http://{host}"
+        ):
+            return True
+        self.send_error(HTTPStatus.FORBIDDEN)
+        return False
 
     def respond(self, status: HTTPStatus, body: bytes, content_type: str) -> None:
         """Send an uncached response."""
@@ -133,18 +151,52 @@ class DemoHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         """Return a static asset without exposing repository files."""
+        url = urlsplit(self.path)
+        if url.path in ("/api/planner", "/api/planner/prices"):
+            if not self.local_request():
+                return
+            if url.path == "/api/planner":
+                self.respond_json(
+                    HTTPStatus.OK,
+                    {
+                        "live": False,
+                        "recorded_date": RECORDED_DATE.isoformat(),
+                    },
+                )
+                return
+            try:
+                delivery_date = date.fromisoformat(parse_qs(url.query)["date"][0])
+            except KeyError, ValueError:
+                self.respond_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Choose a valid date."}
+                )
+                return
+            try:
+                intervals = self.planner.prices(delivery_date)
+            except PlannerError as err:
+                self.respond_json(HTTPStatus.BAD_GATEWAY, {"error": str(err)})
+            else:
+                self.respond_json(HTTPStatus.OK, intervals)
+            return
         if self.path == "/api/scenarios":
             self.respond_json(HTTPStatus.OK, sample_scenarios())
             return
         if self.path not in ASSETS:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        filename, content_type = ASSETS[self.path]
-        self.respond(HTTPStatus.OK, (DIRECTORY / filename).read_bytes(), content_type)
+        path, content_type = ASSETS[self.path]
+        self.respond(HTTPStatus.OK, path.read_bytes(), content_type)
 
     def do_POST(self) -> None:
-        """Return M4 results or its original validation message."""
-        if self.path != "/api/calculate":
+        """Return a recommendation or its validation error."""
+        is_planner = self.path == "/api/planner/recommendation"
+        if is_planner:
+            if not self.local_request():
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+                return
+        elif self.path != "/api/calculate":
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         try:
@@ -161,7 +213,14 @@ class DemoHandler(BaseHTTPRequestHandler):
             self.respond_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON request"})
             return
         try:
-            result = calculate(payload)
+            result = (
+                self.planner.recommendation(payload)
+                if is_planner
+                else calculate(payload)
+            )
+        except PlannerError as err:
+            self.respond_json(HTTPStatus.BAD_REQUEST, {"error": str(err)})
+            return
         except CALCULATOR.CheapestPeriodError as err:
             self.respond_json(
                 HTTPStatus.BAD_REQUEST, {"error": str(err), "source": "M4"}
@@ -188,7 +247,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     with ThreadingHTTPServer(("127.0.0.1", args.port), DemoHandler) as server:
-        print(f"Nord Pool M4 demo: http://127.0.0.1:{server.server_port}", flush=True)  # noqa: T201
+        print(  # noqa: T201
+            f"Nord Pool recorded demo: http://127.0.0.1:{server.server_port}",
+            flush=True,
+        )
         with suppress(KeyboardInterrupt):
             server.serve_forever()
 
