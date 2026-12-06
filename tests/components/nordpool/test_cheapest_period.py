@@ -58,6 +58,13 @@ def _interval(start: int, end: int, price: float) -> PriceInterval:
             id="quarter-hour",
         ),
         pytest.param(
+            [(0, 30, 3), (30, 60, -1), (60, 90, -2), (90, 120, 4)],
+            (0, 120),
+            60,
+            (30, 90, -1.5),
+            id="qs1-half-hour-negative-prices",
+        ),
+        pytest.param(
             [(0, 60, -2), (60, 120, -4), (120, 180, 1)],
             (0, 180),
             120,
