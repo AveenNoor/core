@@ -365,6 +365,22 @@ async def test_get_cheapest_period_ac1(
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_negative_prices_are_valid(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """Negative prices are valid prices and can be the cheapest period."""
+    response, _ = await _call_cheapest(
+        hass,
+        load_int,
+        [_entries(UTC_17, 60, [3000, -1000, -500, 4000])],
+        duration_minutes=120,
+    )
+    assert response["start"] == "2025-10-01T18:00:00+00:00"
+    assert response["average_price"] == pytest.approx(-0.75)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
 async def test_get_cheapest_period_service(
     hass: HomeAssistant,
     load_int: MockConfigEntry,
