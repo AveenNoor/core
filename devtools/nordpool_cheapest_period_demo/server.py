@@ -3,12 +3,10 @@
 import argparse
 from contextlib import suppress
 from datetime import UTC, date, datetime, timedelta
-from getpass import getpass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
-import os
 from pathlib import Path
 import sys
 from urllib.parse import parse_qs, urlsplit
@@ -16,9 +14,9 @@ from urllib.parse import parse_qs, urlsplit
 from planner import RECORDED_DATE, Planner, PlannerError
 
 DIRECTORY = Path(__file__).resolve().parent
-CALCULATOR_PATH = (
-    DIRECTORY.parents[1] / "homeassistant/components/nordpool/cheapest_period.py"
-)
+NORDPOOL_DIRECTORY = DIRECTORY.parents[1] / "homeassistant/components/nordpool"
+CALCULATOR_PATH = NORDPOOL_DIRECTORY / "cheapest_period.py"
+PLANNER_ASSETS = NORDPOOL_DIRECTORY / "planner_assets"
 # Load the standalone calculator without starting the integration's package imports.
 SPEC = importlib.util.spec_from_file_location(
     "nordpool_m4_demo_calculator", CALCULATOR_PATH
@@ -29,9 +27,10 @@ sys.modules[SPEC.name] = CALCULATOR
 SPEC.loader.exec_module(CALCULATOR)
 
 ASSETS = {
-    "/": ("index.html", "text/html; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/": (PLANNER_ASSETS / "index.html", "text/html; charset=utf-8"),
+    "/app.js": (PLANNER_ASSETS / "app.js", "text/javascript; charset=utf-8"),
+    "/style.css": (PLANNER_ASSETS / "style.css", "text/css; charset=utf-8"),
+    "/demo.js": (DIRECTORY / "demo.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -130,7 +129,7 @@ class DemoHandler(BaseHTTPRequestHandler):
     planner = Planner(calculate)
 
     def local_request(self) -> bool:
-        """Allow the local page to use authenticated planner endpoints."""
+        """Allow local requests to the demo endpoints."""
         port = self.server.server_address[1]
         host = self.headers.get("Host")
         origin = self.headers.get("Origin")
@@ -160,7 +159,7 @@ class DemoHandler(BaseHTTPRequestHandler):
                 self.respond_json(
                     HTTPStatus.OK,
                     {
-                        "live": bool(self.planner.token),
+                        "live": False,
                         "recorded_date": RECORDED_DATE.isoformat(),
                     },
                 )
@@ -185,8 +184,8 @@ class DemoHandler(BaseHTTPRequestHandler):
         if self.path not in ASSETS:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
-        filename, content_type = ASSETS[self.path]
-        self.respond(HTTPStatus.OK, (DIRECTORY / filename).read_bytes(), content_type)
+        path, content_type = ASSETS[self.path]
+        self.respond(HTTPStatus.OK, path.read_bytes(), content_type)
 
     def do_POST(self) -> None:
         """Return a recommendation or its validation error."""
@@ -246,23 +245,12 @@ def main() -> None:
     """Start the development server on loopback only."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument(
-        "--live", action="store_true", help="use Home Assistant actions"
-    )
-    parser.add_argument(
-        "--ha-port", type=int, default=8124, help="Home Assistant loopback port"
-    )
     args = parser.parse_args()
-    if args.live:
-        token = (
-            os.environ.get("NORDPOOL_HA_TOKEN")
-            or getpass("Home Assistant access token: ")
-        ).strip()
-        if not token:
-            parser.error("--live requires a Home Assistant access token")
-        DemoHandler.planner = Planner(calculate, token, args.ha_port)
     with ThreadingHTTPServer(("127.0.0.1", args.port), DemoHandler) as server:
-        print(f"Nord Pool planner: http://127.0.0.1:{server.server_port}", flush=True)  # noqa: T201
+        print(  # noqa: T201
+            f"Nord Pool recorded demo: http://127.0.0.1:{server.server_port}",
+            flush=True,
+        )
         with suppress(KeyboardInterrupt):
             server.serve_forever()
 

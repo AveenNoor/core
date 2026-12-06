@@ -30,22 +30,30 @@
           </select>
         </span>
       </label>
-      <label>During
-        <input id="duration" type="number" value="15" min="15" max="1440" step="15" required aria-label="During (minutes)" aria-describedby="duration-error">
+      <label>Run time (min)
+        <input id="duration" type="number" value="15" min="15" max="1440" step="15" required aria-describedby="duration-error">
       </label>
       <p id="duration-error" class="duration-error" role="status" hidden></p>
     </div>
     <details class="settings" id="settings">
       <summary><strong>Search preferences</strong><span id="settings-summary"></span></summary>
       <form id="search" novalidate>
-        <label>Date<input id="date" type="date" required></label>
+        <label>Delivery date<input id="date" type="date" required></label>
         <label class="window-option"><input id="limit-to-window" type="checkbox"> Limit search to a time window</label>
         <div class="fields window-fields" id="window-fields" hidden>
           <label>Earliest start<input id="start" type="time" value="00:00" required></label>
-          <label>Finish by<input id="end" type="time" value="00:30" required></label>
+          <label>Finish by<input id="end" type="time" value="00:30" required aria-describedby="midnight-hint"></label>
+          <p id="midnight-hint" class="window-hint">Use midnight to finish at the end of the delivery date.</p>
         </div>
         <div class="form-end"><button class="primary" type="submit">Find lowest-cost period</button></div>
       </form>
+      <label class="display-timezone">Display timezone
+        <select id="display-timezone">
+          <option value="Europe/Stockholm" selected>Europe/Stockholm</option>
+          <option value="UTC">UTC</option>
+          <option value="local">Browser local time</option>
+        </select>
+      </label>
     </details>
     </section>
     <div class="planner-results">
@@ -68,7 +76,7 @@
       </section>
       <section class="chart-card panel" aria-labelledby="chart-label">
         <div class="chart-top">
-          <div><h2 id="chart-label">Electricity prices</h2><p>Each bar shows one 15-minute price interval (SEK/kWh)</p></div>
+          <div><h2 id="chart-label">Electricity prices</h2><p>Each bar shows one 15-minute price interval (SEK/kWh) · <span id="chart-timezone">Europe/Stockholm</span></p></div>
           <div class="views" role="group" aria-label="Chart range">
             <button id="near" type="button" aria-pressed="false">Search view</button>
             <button id="day" type="button" aria-pressed="true">Full day</button>
@@ -94,6 +102,6 @@
     </div>
   </div>
 </main>
-<script src="/app.js"></script>
+<script type="module" src="/demo.js"></script>
 </body>
 </html>
