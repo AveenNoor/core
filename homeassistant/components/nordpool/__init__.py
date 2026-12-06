@@ -4,9 +4,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.setup import async_when_setup
 
 from .const import CONF_AREAS, DOMAIN, LOGGER, PLATFORMS
 from .coordinator import NordPoolDataUpdateCoordinator
+from .planner_panel import async_register_planner_panel
 from .services import async_setup_services
 
 type NordPoolConfigEntry = ConfigEntry[NordPoolDataUpdateCoordinator]
@@ -18,6 +20,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Nord Pool service."""
 
     async_setup_services(hass)
+    async_when_setup(hass, "frontend", async_register_planner_panel)
     return True
 
 
