@@ -578,3 +578,108 @@ async def test_coordinator_update_data(
         assert state.state == "0.6469"
         state = hass.states.get("sensor.nord_pool_se3_next_price")
         assert state.state == STATE_UNKNOWN
+
+
+@pytest.mark.freeze_time("2025-10-01T10:00:00+02:00")
+@pytest.mark.parametrize(
+    "error",
+    [
+        NordPoolConnectionError("Could not connect"),
+        TimeoutError("Request timed out"),
+    ],
+    ids=["connection-error", "timeout"],
+)
+async def test_coordinator_recovers_after_current_day_fetch_failure(
+    hass: HomeAssistant,
+    get_client: NordPoolClient,
+    freezer: FrozenDateTimeFactory,
+    aioclient_mock: AiohttpClientMocker,
+    load_json: list[dict[str, Any]],
+    error: Exception,
+) -> None:
+    """Test recovery after a required uncached current-day fetch fails."""
+    aioclient_mock.clear_requests()
+
+    requests = {}
+    for date, data in (
+        ("2025-09-30", load_json[1]),
+        ("2025-10-01", load_json[0]),
+        ("2025-10-02", load_json[2]),
+    ):
+        requests[date] = aioclient_mock.request(
+            "GET",
+            url=API + "/DayAheadPrices",
+            params={
+                "date": date,
+                "market": "DayAhead",
+                "deliveryArea": "SE3,SE4",
+                "currency": "SEK",
+            },
+            json=data,
+            status=(HTTPStatus.NO_CONTENT if date == "2025-10-02" else HTTPStatus.OK),
+        )
+
+    aioclient_mock.request(
+        "GET",
+        url=API + "/DayAheadPrices",
+        params={
+            "date": "2025-10-03",
+            "market": "DayAhead",
+            "deliveryArea": "SE3,SE4",
+            "currency": "SEK",
+        },
+        status=HTTPStatus.NO_CONTENT,
+    )
+
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        source=SOURCE_USER,
+        data=ENTRY_CONFIG,
+    )
+    config_entry.add_to_hass(hass)
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    coordinator = config_entry.runtime_data
+    entity_id = "sensor.nord_pool_se3_current_price"
+
+    assert coordinator.last_update_success
+    assert hass.states.get(entity_id).state == "1.03744"
+    assert not coordinator.has_tomorrow_data
+
+    freezer.move_to("2025-10-02T00:55:00+02:00")
+    assert not coordinator.has_current_day_data
+
+    with patch.object(
+        coordinator.client,
+        "async_get_delivery_period",
+        side_effect=error,
+    ) as mock_fetch:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        mock_fetch.assert_awaited_once()
+        assert mock_fetch.call_args.args[0].date().isoformat() == "2025-10-02"
+
+    assert not coordinator.last_update_success
+    assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
+
+    requests["2025-10-02"].status = HTTPStatus.OK
+
+    freezer.move_to("2025-10-02T01:55:00+02:00")
+
+    with patch.object(
+        coordinator.client,
+        "async_get_delivery_period",
+        wraps=get_client.async_get_delivery_period,
+    ) as mock_fetch:
+        await coordinator.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+        assert mock_fetch.await_count >= 1
+        assert mock_fetch.call_args_list[0].args[0].date().isoformat() == ("2025-10-02")
+
+    assert coordinator.last_update_success
+    assert coordinator.has_current_day_data
+    assert hass.states.get(entity_id).state == "0.7067"
