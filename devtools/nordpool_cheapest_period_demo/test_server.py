@@ -5,10 +5,12 @@ from http import HTTPStatus
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import json
+from math import isclose
 from threading import Thread
 import unittest
 from unittest.mock import patch
 
+from planner import RECORDED_DATE
 import server
 
 
@@ -159,7 +161,7 @@ class DemoTests(unittest.TestCase):
     def test_assets_and_malformed_request(self) -> None:
         """Serve demo assets while rejecting malformed transport data."""
         connection = HTTPConnection(*self.httpd.server_address)
-        for path in ["/", "/app.js", "/style.css"]:
+        for path in ["/", "/app.js", "/style.css", "/demo.js"]:
             with self.subTest(path=path):
                 connection.request("GET", path)
                 response = connection.getresponse()
@@ -174,6 +176,32 @@ class DemoTests(unittest.TestCase):
         assert response.status == HTTPStatus.BAD_REQUEST
         assert json.loads(response.read())["error"] == "Invalid JSON request"
         connection.close()
+
+    def test_planner_recorded_http(self) -> None:
+        """Serve the recorded SE3 fixture and the default full-day result."""
+        connection = HTTPConnection(*self.httpd.server_address)
+        try:
+            connection.request("GET", f"/api/planner/prices?date={RECORDED_DATE}")
+            response = connection.getresponse()
+            assert response.status == HTTPStatus.OK
+            intervals = json.loads(response.read())
+            assert len(intervals) == 96
+            assert isclose(intervals[0]["price"], 1.7351)
+            connection.request(
+                "POST",
+                "/api/planner/recommendation",
+                json.dumps(
+                    {"date": RECORDED_DATE.isoformat(), "duration_minutes": 120}
+                ),
+                {"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            assert response.status == HTTPStatus.OK
+            result = json.loads(response.read())
+            assert result["unit"] == "SEK/kWh"
+            assert result["duration_minutes"] == 120
+        finally:
+            connection.close()
 
 
 if __name__ == "__main__":

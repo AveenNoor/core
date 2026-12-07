@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nord Pool · Electricity price planner</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="shell">
+  <div class="brand"><span class="mark" aria-hidden="true">↯</span> Nord Pool</div>
+  <div class="source" id="source"></div>
+</div></header>
+<main class="shell">
+  <div class="intro">
+    <h1>Electricity price planner</h1>
+  </div>
+  <div class="planner-grid">
+    <section class="schedule-card panel" aria-labelledby="schedule-title">
+      <h2 id="schedule-title">Appliance schedule</h2>
+    <div class="appliance-controls">
+      <label>Appliance
+        <span class="appliance-select">
+          <select id="appliance">
+            <option value="" selected disabled hidden>Select an appliance</option>
+            <option value="washer" data-minutes="60">Washing machine</option>
+            <option value="dishwasher" data-minutes="120">Dishwasher</option>
+            <option value="dryer" data-minutes="60">Tumble dryer</option>
+            <option value="custom">Others</option>
+          </select>
+        </span>
+      </label>
+      <label>Run time (min)
+        <input id="duration" type="number" value="15" min="15" max="1440" step="15" required aria-describedby="duration-error">
+      </label>
+      <p id="duration-error" class="duration-error" role="status" hidden></p>
+    </div>
+    <details class="settings" id="settings">
+      <summary><strong>Search preferences</strong><span id="settings-summary"></span></summary>
+      <form id="search" novalidate>
+        <label>Delivery date<input id="date" type="date" required></label>
+        <label class="window-option"><input id="limit-to-window" type="checkbox"> Limit search to a time window</label>
+        <div class="fields window-fields" id="window-fields" hidden>
+          <label>Earliest start<input id="start" type="time" value="00:00" required></label>
+          <label>Finish by<input id="end" type="time" value="00:30" required aria-describedby="midnight-hint"></label>
+          <p id="midnight-hint" class="window-hint">Use midnight to finish at the end of the delivery date.</p>
+        </div>
+        <div class="form-end"><button class="primary" type="submit">Find lowest-cost period</button></div>
+      </form>
+      <label class="display-timezone">Display timezone
+        <select id="display-timezone">
+          <option value="Europe/Stockholm" selected>Europe/Stockholm</option>
+          <option value="UTC">UTC</option>
+          <option value="local">Browser local time</option>
+        </select>
+      </label>
+    </details>
+    </section>
+    <div class="planner-results">
+      <section class="recommendations panel" aria-labelledby="recommendations-title">
+        <h2 id="recommendations-title">Recommended schedule</h2>
+        <div class="recommendation" aria-live="polite">
+          <div id="result">
+            <div class="result-lead">
+              <div><h3>Recommended start</h3><p class="result-time" id="result-time"></p></div>
+              <p class="result-appliance" id="result-appliance"></p>
+            </div>
+            <dl class="result-details">
+              <div><dt>Estimated finish</dt><dd id="result-finish"></dd></div>
+              <div><dt>Average electricity price</dt><dd id="result-price"></dd></div>
+            </dl>
+            <p class="recommendation-note" id="result-scope"></p>
+          </div>
+          <p class="recommendation-note" id="result-status" hidden></p>
+        </div>
+      </section>
+      <section class="chart-card panel" aria-labelledby="chart-label">
+        <div class="chart-top">
+          <div><h2 id="chart-label">Electricity prices</h2><p>Each bar shows one 15-minute price interval (SEK/kWh) · <span id="chart-timezone">Europe/Stockholm</span></p></div>
+          <div class="views" role="group" aria-label="Chart range">
+            <button id="near" type="button" aria-pressed="false">Search view</button>
+            <button id="day" type="button" aria-pressed="true">Full day</button>
+          </div>
+        </div>
+        <p class="chart-result" id="chart-result" hidden><span id="chart-duration"></span><strong id="chart-times"></strong></p>
+        <div id="figure" class="figure">
+          <div class="plot">
+            <div id="grid" class="grid" aria-hidden="true"></div>
+            <div id="shade" class="shade" aria-hidden="true" hidden></div>
+            <div id="cheapest-range" class="cheapest-range" aria-hidden="true" hidden></div>
+            <div id="bars" class="bars" role="group" aria-label="Price intervals. Focus a bar and use the arrow keys to explore."></div>
+          </div>
+          <div id="axis" class="axis" aria-hidden="true"></div>
+        </div>
+        <p id="empty" class="empty" role="status" hidden></p>
+        <div id="legend" class="legend">
+          <span class="key" id="slot-key"><i class="swatch" aria-hidden="true"></i> Recommended period</span>
+          <span class="key" id="window-key"><i class="swatch window" aria-hidden="true"></i> Search window</span>
+          <span id="inspection" class="inspection" aria-live="polite"></span>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+<script type="module" src="/demo.js"></script>
+</body>
+</html>
