@@ -566,6 +566,32 @@ async def test_window_across_midnight(
 
 
 @pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
+async def test_window_ending_at_midnight_uses_one_day(
+    hass: HomeAssistant,
+    load_int: MockConfigEntry,
+) -> None:
+    """A window ending exactly at Oslo midnight needs only one delivery day."""
+    entries = _entries(
+        datetime(2025, 10, 1, 20, tzinfo=UTC), 60, [3000, 1000, 1000, 4000]
+    )
+
+    response, mock_call = await _call_cheapest(
+        hass,
+        load_int,
+        [entries],
+        duration_minutes=120,
+        **{
+            ATTR_WINDOW_START: "2025-10-01T22:00:00+02:00",
+            ATTR_WINDOW_END: "2025-10-02T00:00:00+02:00",
+        },
+    )
+
+    assert mock_call.call_count == 1
+    assert response["start"] == "2025-10-01T20:00:00+00:00"
+    assert response["average_price"] == pytest.approx(2.0)
+
+
+@pytest.mark.freeze_time("2025-10-01T18:00:00+00:00")
 async def test_daylight_saving_fall_back(
     hass: HomeAssistant,
     load_int: MockConfigEntry,
